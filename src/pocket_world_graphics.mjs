@@ -16,37 +16,43 @@ export class CLUT8Framebuffer {
       const r = (8 + (i * 22) / 63) | 0;
       const g = (12 + (i * 30) / 63) | 0;
       const b = (22 + (i * 48) / 63) | 0;
-      this.palette.set(Uint32Array.of((255 << 24) | (b << 16) | (g << 8) | r), i);
+      this.palette[i] = (255 << 24) | (b << 16) | (g << 8) | r;
     }
     for (let i = 0; i < 64; i++) {
       const r = (45 + (i * 210) / 63) | 0;
       const g = (24 + (i * 155) / 63) | 0;
       const b = (12 + (i * 65) / 63) | 0;
-      this.palette.set(Uint32Array.of((255 << 24) | (b << 16) | (g << 8) | r), 64 + i);
+      this.palette[64 + i] = (255 << 24) | (b << 16) | (g << 8) | r;
     }
     for (let i = 0; i < 64; i++) {
       const r = (80 + (i * 175) / 63) | 0;
       const g = (10 + (i * 45) / 63) | 0;
       const b = (18 + (i * 55) / 63) | 0;
-      this.palette.set(Uint32Array.of((255 << 24) | (b << 16) | (g << 8) | r), 128 + i);
+      this.palette[128 + i] = (255 << 24) | (b << 16) | (g << 8) | r;
     }
     for (let i = 0; i < 64; i++) {
       const v = (60 + (i * 195) / 63) | 0;
-      this.palette.set(Uint32Array.of((255 << 24) | (v << 16) | (v << 8) | v), 192 + i);
+      this.palette[192 + i] = (255 << 24) | (v << 16) | (v << 8) | v;
     }
   }
   clear(colorIndex = 4) { this.pixels.fill(colorIndex & 0xff); }
   pset(x, y, colorIndex) {
     if (x >= 0 && x < this.width && y >= 0 && y < this.height) {
-      this.pixels.set(Uint8Array.of(colorIndex & 0xff), y * this.width + x);
+      this.pixels[y * this.width + x] = colorIndex & 0xff;
+    }
+  }
+  fillRect(x, y, w, h, colorIndex) {
+    const x0 = Math.max(0, x | 0), y0 = Math.max(0, y | 0);
+    const x1 = Math.min(this.width, (x + w) | 0), y1 = Math.min(this.height, (y + h) | 0);
+    const c = colorIndex & 0xff;
+    for (let py = y0; py < y1; py++) {
+      this.pixels.fill(c, py * this.width + x0, py * this.width + x1);
     }
   }
   drawLine(x0, y0, x1, y1, colorIndex) {
     x0 |= 0; y0 |= 0; x1 |= 0; y1 |= 0;
-    const dx = Math.abs(x1 - x0);
-    const dy = -Math.abs(y1 - y0);
-    const sx = x0 < x1 ? 1 : -1;
-    const sy = y0 < y1 ? 1 : -1;
+    const dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0);
+    const sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
     let err = dx + dy;
     while (true) {
       this.pset(x0, y0, colorIndex);
@@ -57,9 +63,9 @@ export class CLUT8Framebuffer {
     }
   }
   presentToRGBA32(targetUint32) {
-    const len = this.pixels.length;
+    const px = this.pixels, pal = this.palette, len = px.length;
     for (let i = 0; i < len; i++) {
-      targetUint32.set(Uint32Array.of(this.palette.at(this.pixels.at(i))), i);
+      targetUint32[i] = pal[px[i]];
     }
   }
 }
@@ -79,31 +85,32 @@ export class LanternNormalLitSurface {
         const localX = (x + offset) % brickW;
         const isMortar = localX === 0 || localY === 0;
         const grain = ((x * 73856093) ^ (y * 19349663)) & 15;
-        this.heightMap.set(Uint8Array.of(isMortar ? 24 : 180 + grain), y * this.width + x);
+        this.heightMap[y * this.width + x] = isMortar ? 24 : 180 + grain;
       }
     }
   }
-  renderLitFacade(fb, offsetX, offsetY, lanternX, lanternY, radius = 150) {
+  renderLitFacade(fb, offsetX, offsetY, lanternX, lanternY, radius = 155) {
     const rSqMax = radius * radius;
-    for (let y = 1; y < this.height - 1; y++) {
+    const hm = this.heightMap, w = this.width, h = this.height;
+    const fbPx = fb.pixels, fbW = fb.width, fbH = fb.height;
+    for (let y = 1; y < h - 1; y++) {
       const screenY = offsetY + y;
-      if (screenY < 0 || screenY >= fb.height) continue;
-      const dy = lanternY - screenY;
-      const dySq = dy * dy;
+      if (screenY < 0 || screenY >= fbH) continue;
+      const dy = lanternY - screenY, dySq = dy * dy;
       if (dySq > rSqMax) continue;
-      for (let x = 1; x < this.width - 1; x++) {
+      const rowOff = y * w, fbRowOff = screenY * fbW;
+      for (let x = 1; x < w - 1; x++) {
         const screenX = offsetX + x;
-        if (screenX < 0 || screenX >= fb.width) continue;
-        const dx = lanternX - screenX;
-        const distSq = dx * dx + dySq;
-        if (distSq >= rSqMax) { fb.pset(screenX, screenY, 6); continue; }
-        const idx = y * this.width + x;
-        const nx = this.heightMap.at(idx - 1) - this.heightMap.at(idx + 1);
-        const ny = this.heightMap.at(idx - this.width) - this.heightMap.at(idx + this.width);
+        if (screenX < 0 || screenX >= fbW) continue;
+        const dx = lanternX - screenX, distSq = dx * dx + dySq;
+        if (distSq >= rSqMax) { fbPx[fbRowOff + screenX] = 6; continue; }
+        const idx = rowOff + x;
+        const nx = hm[idx - 1] - hm[idx + 1];
+        const ny = hm[idx - w] - hm[idx + w];
         const atten = (((rSqMax - distSq) * 52) / rSqMax) | 0;
         const bump = (nx * dx + ny * dy) >> 10;
-        const shade = Q16.clamp(atten + bump, 0, 63);
-        fb.pset(screenX, screenY, 64 + shade);
+        const shade = atten + bump;
+        fbPx[fbRowOff + screenX] = 64 + (shade < 0 ? 0 : shade > 63 ? 63 : shade);
       }
     }
   }
@@ -119,49 +126,35 @@ export class VerletScarf {
     }
   }
   step(anchorXQ16, anchorYQ16, windXQ16, gravityYQ16 = Q16.fromFloat(0.28)) {
-    this.nodes.at(0).x = anchorXQ16;
-    this.nodes.at(0).y = anchorYQ16;
+    this.nodes[0].x = anchorXQ16;
+    this.nodes[0].y = anchorYQ16;
     const dampingQ16 = 60293;
     for (let i = 1; i < this.nodes.length; i++) {
-      const n = this.nodes.at(i);
+      const n = this.nodes[i];
       const vx = Q16.mul(n.x - n.oldX, dampingQ16);
       const vy = Q16.mul(n.y - n.oldY, dampingQ16);
-      n.oldX = n.x;
-      n.oldY = n.y;
+      n.oldX = n.x; n.oldY = n.y;
       n.x = (n.x + vx + windXQ16) | 0;
       n.y = (n.y + vy + gravityYQ16) | 0;
     }
     for (let iter = 0; iter < 3; iter++) {
-      this.nodes.at(0).x = anchorXQ16;
-      this.nodes.at(0).y = anchorYQ16;
+      this.nodes[0].x = anchorXQ16;
+      this.nodes[0].y = anchorYQ16;
       for (let i = 0; i < this.nodes.length - 1; i++) {
-        const a = this.nodes.at(i);
-        const b = this.nodes.at(i + 1);
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
+        const a = this.nodes[i], b = this.nodes[i + 1];
+        const dx = b.x - a.x, dy = b.y - a.y;
         const distQ16 = Q16.fromFloat(Math.hypot(Q16.toFloat(dx), Q16.toFloat(dy)));
         if (distQ16 === 0) continue;
         const diffQ16 = Q16.div(distQ16 - this.segLenQ16, distQ16);
-        const offsetX = Q16.mul(dx, diffQ16);
-        const offsetY = Q16.mul(dy, diffQ16);
-        if (i > 0) {
-          a.x = (a.x + (offsetX >> 1)) | 0;
-          a.y = (a.y + (offsetY >> 1)) | 0;
-        }
-        b.x = (b.x - (offsetX >> 1)) | 0;
-        b.y = (b.y - (offsetY >> 1)) | 0;
+        const offsetX = Q16.mul(dx, diffQ16), offsetY = Q16.mul(dy, diffQ16);
+        if (i > 0) { a.x = (a.x + (offsetX >> 1)) | 0; a.y = (a.y + (offsetY >> 1)) | 0; }
+        b.x = (b.x - (offsetX >> 1)) | 0; b.y = (b.y - (offsetY >> 1)) | 0;
       }
     }
   }
   render(fb, colorIndex = 172) {
     for (let i = 0; i < this.nodes.length - 1; i++) {
-      fb.drawLine(
-        this.nodes.at(i).x >> 16,
-        this.nodes.at(i).y >> 16,
-        this.nodes.at(i + 1).x >> 16,
-        this.nodes.at(i + 1).y >> 16,
-        colorIndex
-      );
+      fb.drawLine(this.nodes[i].x >> 16, this.nodes[i].y >> 16, this.nodes[i + 1].x >> 16, this.nodes[i + 1].y >> 16, colorIndex);
     }
   }
 }
