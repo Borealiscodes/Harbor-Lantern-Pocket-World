@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Harbor Lantern Pocket World — CLUT8 + Sheaf + Clue Quarantine</title>
+  <style>
+    :root { --bg: #080b12; --card: #121722; --border: #283447; --text: #eef2f8; --muted: #9aa7bd; --amber: #f0a848; --teal: #5ec2b7; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100dvh; background: var(--bg); color: var(--text); font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; padding: 1rem; gap: 0.85rem; }
+    canvas { width: 100%; max-width: 720px; aspect-ratio: 480 / 272; image-rendering: pixelated; border: 1px solid var(--border); border-radius: 10px; background: #0a0f1a; touch-action: none; }
+    .hud { width: 100%; max-width: 720px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 0.85rem; font-size: 0.9rem; display: flex; flex-direction: column; gap: 0.45rem; }
+    .controls { width: 100%; max-width: 720px; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.6rem; }
+    button { min-height: 48px; background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 0.5rem 0.75rem; font-size: 0.9rem; cursor: pointer; }
+    button:hover { border-color: var(--amber); }
+    button[aria-pressed="true"] { border-color: var(--teal); color: var(--teal); }
+  </style>
+</head>
+<body>
+  <canvas id="screen" width="480" height="272"></canvas>
+
+  <div class="hud" aria-live="polite">
+    <div id="status-line" style="color: var(--amber); font-weight: 600;">Phase: DUSK | Tap canvas or arrows to walk Evelyn's lantern across the harbor bricks</div>
+    <div id="sheaf-line" style="color: var(--muted);">Township Sheaf Prices — Old Mill (Wardens): 1.00x | Black Market (Smugglers): 1.00x</div>
+    <div id="lore-line">Lore Gate: LORE_02 is [REFUSE:UNESTABLISHED — DO NOT INTERPOLATE]</div>
+  </div>
+
+  <div class="controls">
+    <button id="btn-left" type="button">◀ Walk Left</button>
+    <button id="btn-right" type="button">Walk Right ▶</button>
+    <button id="btn-parry" type="button">⚔ Parry Warden (-40 Rep)</button>
+    <button id="btn-clue" type="button">📜 Inspect Manor Deed</button>
+    <button id="btn-audio" type="button" aria-pressed="false">🔊 Awaken Harbor Synth</button>
+  </div>
+
+  <script type="module">
+    import { Q16, DeterministicWorldClock, Clues, ClueQuarantineGate, TownshipSpatialSheaf, ReplayTape } from "./src/pocket_world_core.mjs";
+    import { VIEW_W, VIEW_H, CLUT8Framebuffer, LanternNormalLitSurface, VerletScarf, solveTwoBoneLimbQ16 } from "./src/pocket_world_graphics.mjs";
+
+    const canvas = document.getElementById("screen");
+    const ctx2d = canvas.getContext("2d");
+    const imgData = ctx2d.createImageData(VIEW_W, VIEW_H);
+    const rgba32 = new Uint32Array(imgData.data.buffer);
+
+    const fb = new CLUT8Framebuffer(VIEW_W, VIEW_H);
+    const brickWall = new LanternNormalLitSurface(440, 160);
+    brickWall.generateBrickRelief(16, 8);
+
+    const clock = new DeterministicWorldClock(3600);
+    const gate = new ClueQuarantineGate(Clues.LIGHTHOUSE_LOG);
+    const sheaf = new TownshipSpatialSheaf();
+    sheaf.addNode("HARBOR_GATE", "WARDENS", 0);
+    sheaf.addNode("OLD_MILL_STALL", "WARDENS", 10);
+    sheaf.addNode("BLACK_MARKET_CELLAR", "SMUGGLERS", 0);
+    sheaf.addEdge("HARBOR_GATE", "OLD_MILL_STALL", 0.6);
+    sheaf.addEdge("HARBOR_GATE", "BLACK_MARKET_CELLAR", -0.5);
+    const tape = new ReplayTape();
+
+    const LORE_DB = [
+      { id: "LORE_01", requiredMask: Clues.LIGHTHOUSE_LOG, fact: "The harbor beacon went dark at 02:14." },
+      { id: "LORE_02", requiredMask: Clues.LIGHTHOUSE_LOG | Clues.MANOR_DEED, fact: "Archivist Vane forged the deed inside the belfry." },
+    ];
+
+    // Native WebAudio Oscillator + <= 780 Hz Low-Pass Synth (100% reliable on Android)
+    let audioCtx = null, audioOn = false;
+    function ensureAudio() {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new AC();
+      }
+      if (audioCtx.state === "suspended") audioCtx.resume();
+    }
+    function playTone(freqHz, durationSec, gainVal = 0.08, type = "sine") {
+      if (!audioOn) return;
+      ensureAudio();
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const lp = audioCtx.createBiquadFilter();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freqHz, now);
+      lp.type = "lowpass";
+      lp.frequency.setValueAtTime(760, now); // Strict sensory ceiling <= 780 Hz
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.exponentialRampToValueAtTime(gainVal, now + 0.06);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
+      osc.connect(lp);
+      lp.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + durationSec + 0.02);
+    }
+
+    let evelynXQ16 = Q16.fromFloat(140);
+    const evelynYQ16 = Q16.fromFloat(196);
+    let walkPhase = 0, moveDir = 0;
+    const scarf = new VerletScarf(evelynXQ16, Q16.sub(evelynYQ16, Q16.fromFloat(18)), 7);
+
+    function updateHUD() {
+      const millPrice = Q16.toFloat(sheaf.getPriceMultiplierQ16("OLD_MILL_STALL")).toFixed(2);
+      const marketPrice = Q16.toFloat(sheaf.getPriceMultiplierQ16("BLACK_MARKET_CELLAR")).toFixed(2);
+      document.getElementById("sheaf-line").textContent =
+        `Township Sheaf Prices — Old Mill (Wardens): ${millPrice}x | Black Market (Smugglers): ${marketPrice}x`;
+      const filtered = gate.filterLoreContext(LORE_DB);
+      const l2 = filtered.at(1);
+      document.getElementById("lore-line").textContent = `Lore Gate (${l2.id}): ${l2.fact}`;
+    }
+    updateHUD();
+
+    document.getElementById("btn-audio").addEventListener("click", (e) => {
+      audioOn = !audioOn;
+      if (audioOn) {
+        ensureAudio();
+        playTone(110, 1.4, 0.09, "triangle"); // Deep Leviathan foghorn
+      }
+      e.target.setAttribute("aria-pressed", String(audioOn));
+      e.target.textContent = audioOn ? "🔊 Harbor Synth: ON (≤760Hz)" : "🔊 Awaken Harbor Synth";
+    });
+
+    document.getElementById("btn-parry").addEventListener("click", () => {
+      sheaf.applyAction("HARBOR_GATE", -40, 2);
+      updateHUD();
+      playTone(440, 0.7, 0.07, "sine"); // Belfry parry chime
+    });
+
+    document.getElementById("btn-clue").addEventListener("click", () => {
+      gate.unlock(Clues.MANOR_DEED);
+      updateHUD();
+      playTone(329.63, 0.9, 0.07, "sine");
+    });
+
+    const btnLeft = document.getElementById("btn-left");
+    const btnRight = document.getElementById("btn-right");
+    btnLeft.addEventListener("pointerdown", () => { moveDir = -1; });
+    btnLeft.addEventListener("pointerup", () => { moveDir = 0; });
+    btnRight.addEventListener("pointerdown", () => { moveDir = 1; });
+    btnRight.addEventListener("pointerup", () => { moveDir = 0; });
+
+    canvas.addEventListener("pointerdown", (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const clickX = ((e.clientX - rect.left) / rect.width) * VIEW_W;
+      moveDir = clickX < Q16.toFloat(evelynXQ16) ? -1 : 1;
+    });
+    window.addEventListener("pointerup", () => { moveDir = 0; });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowLeft" || e.key === "a") moveDir = -1;
+      if (e.key === "ArrowRight" || e.key === "d") moveDir = 1;
+    });
+    window.addEventListener("keyup", () => { moveDir = 0; });
+
+    function loop() {
+      clock.tick();
+      if (clock.frame % 900 === 0) playTone(73.42, 2.2, 0.08, "triangle"); // Distant Leviathan foghorn
+
+      if (moveDir !== 0) {
+        evelynXQ16 = Q16.clamp((evelynXQ16 + Q16.fromFloat(moveDir * 1.6)) | 0, Q16.fromFloat(32), Q16.fromFloat(448));
+        walkPhase += 0.14;
+      }
+      tape.recordFrame(moveDir < 0 ? 1 : moveDir > 0 ? 2 : 0);
+
+      const ex = evelynXQ16 >> 16;
+      const ey = evelynYQ16 >> 16;
+      const lanternSwing = Math.sin(clock.frame * 0.05) * 4;
+      const lanternX = (ex + 14 + lanternSwing) | 0;
+      const lanternY = (ey - 12) | 0;
+
+      // 1. Render CLUT8 background & normal-perturbed brick wall
+      fb.clear(4);
+      brickWall.renderLitFacade(fb, 20, 48, lanternX, lanternY, 155);
+
+      // Harbor cobblestones
+      for (let x = 0; x < VIEW_W; x++) {
+        fb.pset(x, 218, 18);
+        fb.pset(x, 219, 10);
+      }
+
+      // 2. Step & render Verlet scarf
+      const windQ16 = Q16.fromFloat(-0.35 - moveDir * 0.4 + Math.sin(clock.frame * 0.04) * 0.15);
+      scarf.step(evelynXQ16, Q16.sub(evelynYQ16, Q16.fromFloat(18)), windQ16);
+      scarf.render(fb, 174);
+
+      // 3. Render 2-bone articulated legs + lantern glow
+      const legA = solveTwoBoneLimbQ16(evelynXQ16, evelynYQ16, Q16.fromFloat(11), Q16.fromFloat(11), Math.PI * 0.5 + Math.sin(walkPhase) * 0.35, 0.25);
+      const legB = solveTwoBoneLimbQ16(evelynXQ16, evelynYQ16, Q16.fromFloat(11), Q16.fromFloat(11), Math.PI * 0.5 - Math.sin(walkPhase) * 0.35, 0.25);
+      fb.drawLine(ex, ey - 22, ex, ey, 235);
+      fb.drawLine(legA.hipX >> 16, legA.hipY >> 16, legA.kneeX >> 16, legA.kneeY >> 16, 220);
+      fb.drawLine(legA.kneeX >> 16, legA.kneeY >> 16, legA.footX >> 16, legA.footY >> 16, 220);
+      fb.drawLine(legB.hipX >> 16, legB.hipY >> 16, legB.kneeX >> 16, legB.kneeY >> 16, 210);
+      fb.drawLine(legB.kneeX >> 16, legB.kneeY >> 16, legB.footX >> 16, legB.footY >> 16, 210);
+
+      // Lantern orb
+      fb.drawLine(ex, ey - 16, lanternX, lanternY, 215);
+      fb.pset(lanternX, lanternY, 127);
+      fb.pset(lanternX + 1, lanternY, 124);
+      fb.pset(lanternX, lanternY + 1, 124);
+
+      fb.presentToRGBA32(rgba32);
+      ctx2d.putImageData(imgData, 0, 0);
+if ((clock.frame & 15) === 0) {
+document.getElementById("status-line").textContent =
+Phase: ${clock.getPhase()} | Frame: ${clock.frame} | Replay Frames: ${tape.frames.length};
+}
+requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+
+
