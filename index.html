@@ -280,9 +280,9 @@ if ((clock.frame & 7) === 0) {
 document.getElementById("status-line").textContent =
 Phase: ${clock.getPhase()} | Grounded: ${grounded ? "YES" : "AIR"} | Coyote: ${coyoteTimer}f | Climb to top right for Manor Deed!;
 }
-requestAnimationFrame(loop);
+try { loop(); } catch (err) { document.getElementById("status-line").textContent = "Error: " + err.message; }
 }
-requestAnimationFrame(loop);
+try { loop(); } catch (err) { document.getElementById("status-line").textContent = "Error: " + err.message; }
 
 
 
