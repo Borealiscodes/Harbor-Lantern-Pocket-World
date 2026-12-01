@@ -1,11 +1,449 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <!-- Full HTML setup, CSS styling, HUD layout, and core module imports for the Harbor Lantern Pocket World project -->
-  <!-- The complete initialization script and HTML markup can be found in the referenced workflow. -->
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Harbor Lantern Pocket World — Coyote Jump + CLUT8 + CA + Sheaf</title>
+  <style>
+    :root {
+      --bg: #080b12;
+      --card: #121722;
+      --border: #283447;
+      --text: #eef2f8;
+      --muted: #9aa7bd;
+      --amber: #f0a848;
+      --teal: #5ec2b7;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 0.85rem;
+      gap: 0.75rem;
+    }
+    canvas {
+      width: 100%;
+      max-width: 720px;
+      aspect-ratio: 480 / 272;
+      image-rendering: pixelated;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: #0a0f1a;
+      touch-action: none;
+    }
+    .hud {
+      width: 100%;
+      max-width: 720px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.8rem;
+      font-size: 0.88rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.4rem;
+    }
+    .controls {
+      width: 100%;
+      max-width: 720px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+      gap: 0.55rem;
+    }
+    button {
+      min-height: 50px;
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.5rem 0.7rem;
+      font-size: 0.9rem;
+      cursor: pointer;
+      user-select: none;
+    }
+    button:active, button:hover { border-color: var(--amber); }
+    button[aria-pressed="true"] { border-color: var(--teal); color: var(--teal); }
+  </style>
 </head>
 <body>
-  <!-- Canvas, HUD, and control buttons -->
+  <canvas id="screen" width="480" height="272"></canvas>
+
+  <div class="hud" aria-live="polite">
+    <div id="status-line" style="color: var(--amber); font-weight: 600;">
+      Phase: DUSK | Coyote Jump + Platforming Active (Tap any button to auto-awaken ≤760Hz audio)
+    </div>
+    <div id="sheaf-line" style="color: var(--muted);">
+      Sheaf Prices — Old Mill: 1.00x | Black Market: 1.00x | Dread Ω: 1.00x | Parries: 0
+    </div>
+    <div id="lore-line">
+      Lore Gate (LORE_02): [REFUSE:UNESTABLISHED — DO NOT INTERPOLATE]
+    </div>
+  </div>
+
+  <div class="controls">
+    <button id="btn-left" type="button">◀ Left</button>
+    <button id="btn-right" type="button">Right ▶</button>
+    <button id="btn-jump" type="button">⬆ Coyote Jump</button>
+    <button id="btn-parry" type="button">⚔ Parry Bolt (-40 Rep)</button>
+    <button id="btn-audio" type="button" aria-pressed="false">🔊 Audio: Tap to Start</button>
+  </div>
+
   <script type="module">
-    // Core game setup, mulberry32 RNG, framebuffer, clock, sheaf, fog CA, and lore database initialization.
-  </script>
+    import {
+      Q16,
+      DeterministicWorldClock,
+      Clues,
+      ClueQuarantineGate,
+      TownshipSpatialSheaf,
+      ReplayTape,
+    } from "./src/pocket_world_core.mjs";
+    import {
+      VIEW_W,
+      VIEW_H,
+      CLUT8Framebuffer,
+      LanternNormalLitSurface,
+      VerletScarf,
+      solveTwoBoneLimbQ16,
+    } from "./src/pocket_world_graphics.mjs";
+    import { createCoastalFog, renderFogWithBeam } from "./src/render/effect_fog_beam.mjs";
+    import { LanternEmberPlume } from "./src/render/effect_embers.mjs";
+    import { computeBucketDreadQ16 } from "./src/core/effect_sheaf_dread.mjs";
+
+    // Deterministic Mulberry32 PRNG seeded from ReplayTape
+    function makeMulberry32(seed) {
+      let a = seed >>> 0;
+      return () => {
+        a |= 0;
+        a = (a + 0x6d2b79f5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return (t ^ (t >>> 14)) >>> 0;
+      };
+    }
+
+    const canvas = document.getElementById("screen");
+    const ctx2d = canvas.getContext("2d");
+    const imgData = ctx2d.createImageData(VIEW_W, VIEW_H);
+    const rgba32 = new Uint32Array(imgData.data.buffer);
+
+    const fb = new CLUT8Framebuffer(VIEW_W, VIEW_H);
+    const brickWall = new LanternNormalLitSurface(440, 180);
+    brickWall.generateBrickRelief(16, 8);
+
+    const clock = new DeterministicWorldClock(3600);
+    const gate = new ClueQuarantineGate(Clues.LIGHTHOUSE_LOG);
+    const sheaf = new TownshipSpatialSheaf();
+    sheaf.addNode("HARBOR_GATE", "WARDENS", 0, 1);
+    sheaf.addNode("OLD_MILL_STALL", "WARDENS", 10, 4);
+    sheaf.addNode("BLACK_MARKET_CELLAR", "SMUGGLERS", 0, 12);
+    sheaf.addEdge("HARBOR_GATE", "OLD_MILL_STALL", 0.6);
+    sheaf.addEdge("HARBOR_GATE", "BLACK_MARKET_CELLAR", -0.5);
+
+    const tape = new ReplayTape();
+let s = tape.seed >>> 0; const rng = () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return (t ^ (t >>> 14)) >>> 0; };
+const fogCA = createCoastalFog(); fogCA.seedDeterministic(rng, 29); for (let i = 0; i < 16; i++) fogCA.step();
+const emberPlume = new LanternEmberPlume(); let dreadQ16 = computeBucketDreadQ16(fogCA, 16);
+    const rng = makeMulberry32(tape.seed);
+
+    // Phase 1 CA Subsystems (Fog + Volumetric Beam, Rising Lantern Embers, Sheaf Dread)
+    const fogCA = createCoastalFog();
+    fogCA.seedDeterministic(rng, 29);
+    for (let i = 0; i < 16; i++) fogCA.step(); // Warm up initial fog tendrils
+
+    const emberPlume = new LanternEmberPlume();
+    let bucketDreadQ16 = computeBucketDreadQ16(fogCA, 16);
+
+    const LORE_DB = [
+      { id: "LORE_01", requiredMask: Clues.LIGHTHOUSE_LOG, fact: "The harbor beacon went dark at 02:14." },
+      { id: "LORE_02", requiredMask: Clues.LIGHTHOUSE_LOG | Clues.MANOR_DEED, fact: "Archivist Vane forged the deed inside the belfry." },
+    ];
+
+    let audioCtx = null;
+    let audioOn = false;
+
+    function unlockAudio() {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new AC();
+      }
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      if (!audioOn) {
+        audioOn = true;
+        const btn = document.getElementById("btn-audio");
+        btn.setAttribute("aria-pressed", "true");
+        btn.textContent = "🔊 Audio: ON (≤760Hz)";
+        playTone(110, 1.1, 0.08, "triangle");
+      }
+    }
+
+    function playTone(freqHz, durationSec, gainVal = 0.08, type = "sine") {
+      if (!audioOn || !audioCtx) return;
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const lp = audioCtx.createBiquadFilter();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freqHz, now);
+      lp.type = "lowpass";
+      lp.frequency.setValueAtTime(760, now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.exponentialRampToValueAtTime(gainVal, now + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
+      osc.connect(lp);
+      lp.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + durationSec + 0.02);
+    }
+
+    const platforms = [
+      { x: 0, y: 232, w: 480, h: 40 },
+      { x: 64, y: 184, w: 110, h: 10 },
+      { x: 210, y: 146, w: 115, h: 10 },
+      { x: 345, y: 108, w: 105, h: 10 },
+    ];
+
+    let pxQ16 = Q16.fromFloat(48);
+    let pyQ16 = Q16.fromFloat(232);
+    let vxQ16 = 0;
+    let vyQ16 = 0;
+    const GRAVITY_Q16 = Q16.fromFloat(0.36);
+    const JUMP_VEL_Q16 = Q16.fromFloat(-6.8);
+    const MOVE_ACCEL_Q16 = Q16.fromFloat(0.65);
+    const FRICTION_Q16 = 52428;
+
+    let grounded = false;
+    let coyoteTimer = 0;
+    let jumpBufferTimer = 0;
+    let parryActiveTimer = 0;
+    let parryCount = 0;
+    let moveDir = 0;
+    let walkPhase = 0;
+    let deedCollected = false;
+    const bolt = { x: 440, y: 214, vx: -1.65, active: true };
+    const scarf = new VerletScarf(pxQ16, Q16.sub(pyQ16, Q16.fromFloat(18)), 7);
+
+    function getLocalBucketIndex() {
+      const ex = pxQ16 >> 16;
+      return Q16.clamp(((ex * 16) / VIEW_W) | 0, 0, 15);
+    }
+
+    function triggerJump() {
+      unlockAudio();
+      jumpBufferTimer = 8;
+    }
+
+    function triggerParry() {
+      unlockAudio();
+      parryActiveTimer = 14;
+      playTone(392.0, 0.25, 0.06, "triangle");
+    }
+
+    function updateHUD() {
+      const millPrice = Q16.toFloat(sheaf.getPriceMultiplierQ16("OLD_MILL_STALL")).toFixed(2);
+      const marketPrice = Q16.toFloat(sheaf.getPriceMultiplierQ16("BLACK_MARKET_CELLAR")).toFixed(2);
+      const localDread = Q16.toFloat(bucketDreadQ16[getLocalBucketIndex()]).toFixed(2);
+      document.getElementById("sheaf-line").textContent =
+        `Sheaf Prices — Old Mill: ${millPrice}x | Black Market: ${marketPrice}x | Dread Ω: ${localDread}x | Parries: ${parryCount}`;
+      const l2 = gate.filterLoreContext(LORE_DB).at(1);
+      document.getElementById("lore-line").textContent = `Lore Gate (${l2.id}): ${l2.fact}`;
+    }
+
+    updateHUD();
+
+    document.getElementById("btn-audio").addEventListener("click", unlockAudio);
+    document.getElementById("btn-jump").addEventListener("pointerdown", triggerJump);
+    document.getElementById("btn-parry").addEventListener("pointerdown", triggerParry);
+
+    const btnLeft = document.getElementById("btn-left");
+    const btnRight = document.getElementById("btn-right");
+    btnLeft.addEventListener("pointerdown", () => { unlockAudio(); moveDir = -1; });
+    btnLeft.addEventListener("pointerup", () => { moveDir = 0; });
+    btnRight.addEventListener("pointerdown", () => { unlockAudio(); moveDir = 1; });
+    btnRight.addEventListener("pointerup", () => { moveDir = 0; });
+
+    canvas.addEventListener("pointerdown", (e) => {
+      unlockAudio();
+      const rect = canvas.getBoundingClientRect();
+      const clickX = ((e.clientX - rect.left) / rect.width) * VIEW_W;
+      const clickY = ((e.clientY - rect.top) / rect.height) * VIEW_H;
+      if (clickY < (pyQ16 >> 16) - 16) triggerJump();
+      else moveDir = clickX < (pxQ16 >> 16) ? -1 : 1;
+    });
+    window.addEventListener("pointerup", () => { moveDir = 0; });
+
+    window.addEventListener("keydown", (e) => {
+      unlockAudio();
+      if (e.key === "ArrowLeft" || e.key === "a") moveDir = -1;
+      if (e.key === "ArrowRight" || e.key === "d") moveDir = 1;
+      if (e.key === " " || e.key === "ArrowUp" || e.key === "w") {
+
+e.preventDefault();
+triggerJump();
+}
+if (e.key === "j" || e.key === "Enter") triggerParry();
+});
+window.addEventListener("keyup", (e) => {
+if (e.key === "ArrowLeft" || e.key === "a" || e.key === "ArrowRight" || e.key === "d") {
+moveDir = 0;
+}
+});
+function loop() {
+clock.tick();
+const phase = clock.getPhase();
+if (clock.frame % 900 === 0) playTone(73.42, 2.0, 0.07, "triangle");
+if (moveDir !== 0) {
+vxQ16 = (vxQ16 + moveDir * MOVE_ACCEL_Q16) | 0;
+walkPhase += 0.18;
+}
+vxQ16 = Q16.mul(vxQ16, FRICTION_Q16);
+if (grounded) coyoteTimer = 10;
+else if (coyoteTimer > 0) coyoteTimer--;
+if (jumpBufferTimer > 0) jumpBufferTimer--;
+if (jumpBufferTimer > 0 && coyoteTimer > 0) {
+vyQ16 = JUMP_VEL_Q16;
+grounded = false;
+coyoteTimer = 0;
+jumpBufferTimer = 0;
+playTone(293.66, 0.18, 0.05, "sine");
+}
+const prevY = pyQ16 >> 16;
+vyQ16 = (vyQ16 + GRAVITY_Q16) | 0;
+pxQ16 = Q16.clamp((pxQ16 + vxQ16) | 0, Q16.fromFloat(12), Q16.fromFloat(VIEW_W - 12));
+pyQ16 = (pyQ16 + vyQ16) | 0;
+const curX = pxQ16 >> 16;
+const curY = pyQ16 >> 16;
+grounded = false;
+if (vyQ16 >= 0) {
+for (const p of platforms) {
+if (curX >= p.x - 4 && curX <= p.x + p.w + 4 && prevY <= p.y + 2 && curY >= p.y) {
+pyQ16 = Q16.fromFloat(p.y);
+vyQ16 = 0;
+grounded = true;
+break;
+}
+}
+}
+const ex = pxQ16 >> 16;
+const ey = pyQ16 >> 16;
+if (!deedCollected && Math.abs(ex - 395) < 16 && Math.abs(ey - 108) < 20) {
+deedCollected = true;
+gate.unlock(Clues.MANOR_DEED);
+playTone(523.25, 0.65, 0.08, "sine");
+updateHUD();
+}
+if (parryActiveTimer > 0) parryActiveTimer--;
+if (bolt.active) {
+bolt.x += bolt.vx;
+if (bolt.x < 10) bolt.x = 465;
+if (Math.abs(bolt.x - ex) < 18 && Math.abs(bolt.y - (ey - 12)) < 16) {
+if (parryActiveTimer > 0) {
+parryCount++;
+bolt.x = 465;
+const localDreadQ16 = bucketDreadQ16[getLocalBucketIndex()];
+sheaf.applyAction("HARBOR_GATE", -40, 2, localDreadQ16);
+playTone(587.33, 0.55, 0.09, "sine");
+updateHUD();
+} else {
+vxQ16 = Q16.fromFloat(-4.5);
+bolt.x = 465;
+playTone(98.0, 0.3, 0.07, "sawtooth");
+}
+}
+}
+tape.recordFrame(
+(moveDir < 0 ? 1 : moveDir > 0 ? 2 : 0) |
+(jumpBufferTimer > 0 ? 4 : 0) |
+(parryActiveTimer > 0 ? 8 : 0)
+);
+// Step Coastal Fog CA (faster during FOG_RISE / MIDNIGHT)
+const fogInterval = phase === "DUSK" ? 4 : 2;
+if (clock.frame % fogInterval === 0) {
+fogCA.step();
+}
+if ((clock.frame & 7) === 0) {
+bucketDreadQ16 = computeBucketDreadQ16(fogCA, 16);
+}
+const lanternSwing = Math.sin(clock.frame * 0.05) * 4;
+const lanternX = (ex + 13 + lanternSwing) | 0;
+const lanternY = (ey - 14) | 0;
+const windFloat = -0.35 - Q16.toFloat(vxQ16) * 0.3 + Math.sin(clock.frame * 0.04) * 0.15;
+const windQ16 = Q16.fromFloat(windFloat);
+const emberWindShift = (clock.frame & 1) === 0 ? (windFloat < -0.2 ? -1 : windFloat > 0.2 ? 1 : 0) : 0;
+emberPlume.stepPlume(rng, emberWindShift);
+// --- CLUT8 Render Pass ---
+fb.clear(4);
+// 1. Brick Relief Normal Lighting
+if ((clock.frame % (clock.getPhase() === "DUSK" ? 4 : 2)) === 0) fogCA.step();
+if ((clock.frame & 7) === 0) dreadQ16 = computeBucketDreadQ16(fogCA, 16);
+emberPlume.stepPlume(rng, (clock.frame & 1) === 0 ? -1 : 0);
+brickWall.renderLitFacade(fb, 20, 44, lanternX, lanternY, 165);
+renderFogWithBeam(fb, fogCA, (fx, fy) => (fx - lanternX) ** 2 + (fy - lanternY) ** 2 <= 12100, (clock.frame >> 5) & 127);
+// 2. Coastal Fog + Volumetric Lantern Cone Scattering (Bank 0 Teal -> Bank 1 Amber inside beam)
+const beamRadiusSq = 110 * 110;
+const camDriftCells = (clock.frame >> 5) & 127;
+renderFogWithBeam(
+fb,
+fogCA,
+(fx, fy) => {
+const dx = fx - lanternX;
+const dy = fy - lanternY;
+return dx * dx + dy * dy <= beamRadiusSq;
+},
+camDriftCells
+);
+// 3. Platforms & Manor Deed
+for (const p of platforms) {
+fb.fillRect(p.x, p.y, p.w, p.h, 24);
+fb.drawLine(p.x, p.y, p.x + p.w - 1, p.y, 110);
+}
+if (!deedCollected) {
+fb.fillRect(390, 92, 10, 12, 245);
+fb.drawLine(390, 95, 399, 95, 160);
+}
+if (bolt.active) {
+fb.fillRect((bolt.x - 4) | 0, (bolt.y - 3) | 0, 8, 6, 185);
+}
+// 4. Verlet Scarf & Two-Bone Articulated Evelyn
+scarf.step(pxQ16, Q16.sub(pyQ16, Q16.fromFloat(18)), windQ16);
+scarf.render(fb, 176);
+const stride = grounded ? Math.sin(walkPhase) * 0.42 : 0.48;
+const legA = solveTwoBoneLimbQ16(pxQ16, pyQ16, Q16.fromFloat(10), Q16.fromFloat(10), Math.PI * 0.5 + stride, 0.25);
+const legB = solveTwoBoneLimbQ16(pxQ16, pyQ16, Q16.fromFloat(10), Q16.fromFloat(10), Math.PI * 0.5 - stride, 0.25);
+fb.drawLine(ex, ey - 22, ex, ey - 2, 238);
+fb.drawLine(legA.hipX >> 16, legA.hipY >> 16, legA.kneeX >> 16, legA.kneeY >> 16, 222);
+fb.drawLine(legA.kneeX >> 16, legA.kneeY >> 16, legA.footX >> 16, legA.footY >> 16, 222);
+fb.drawLine(legB.hipX >> 16, legB.hipY >> 16, legB.kneeX >> 16, legB.kneeY >> 16, 210);
+fb.drawLine(legB.kneeX >> 16, legB.kneeY >> 16, legB.footX >> 16, legB.footY >> 16, 210);
+if (parryActiveTimer > 0) {
+fb.drawLine(ex + 10, ey - 24, ex + 10, ey - 2, 252);
+fb.drawLine(ex + 11, ey - 24, ex + 11, ey - 2, 124);
+}
+// 5. Swinging Oil Lantern & Rising CA Ember Plume
+fb.drawLine(ex, ey - 16, lanternX, lanternY, 215);
+emberPlume.render(fb, lanternX, lanternY - 2);
+emberPlume.render(fb, lanternX, lanternY - 2);
+fb.fillRect(lanternX - 1, lanternY - 1, 3, 3, 127);
+fb.presentToRGBA32(rgba32);
+ctx2d.putImageData(imgData, 0, 0);
+if ((clock.frame & 7) === 0) {
+document.getElementById("status-line").textContent =
+Phase: ${phase} | Grounded: ${grounded ? "YES" : "AIR"} | Coyote: ${coyoteTimer}f | Climb to top right for Manor Deed!;
+updateHUD();
+}
+requestAnimationFrame(loop);
+}
+try {
+requestAnimationFrame(loop);
+} catch (err) {
+document.getElementById("status-line").textContent = "Error: " + err.message;
+}
+
+
