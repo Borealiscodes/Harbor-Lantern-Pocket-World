@@ -60,15 +60,20 @@ export class TownshipSpatialSheaf {
     this.stalks = new Map();
     this.edges = [];
   }
-  addNode(id, faction, initialRep = 0) {
-    this.stalks.set(id, { faction, rep: initialRep | 0, alertLevel: 0 });
+  addNode(id, faction, initialRep = 0, bucket = 0) {
+    this.stalks.set(id, {
+      faction,
+      rep: initialRep | 0,
+      alertLevel: 0,
+      bucket: Q16.clamp(bucket | 0, 0, 15),
+    });
   }
   addEdge(u, v, couplingFloat = 0.5) {
     const wQ16 = Q16.fromFloat(couplingFloat);
     this.edges.push(Array.of(u, v, wQ16));
     this.edges.push(Array.of(v, u, wQ16));
   }
-  applyAction(nodeId, deltaRep, hops = 2) {
+  applyAction(nodeId, deltaRep, hops = 2, dreadMultiplierQ16 = Q16.ONE) {
     const origin = this.stalks.get(nodeId);
     if (!origin) return;
     origin.rep = Q16.clamp(origin.rep + deltaRep, -100, 100);
@@ -82,7 +87,8 @@ export class TownshipSpatialSheaf {
         for (const edge of this.edges) {
           if (edge.at(0) !== currId) continue;
           const v = edge.at(1);
-          const propagatedQ16 = Q16.mul(signalQ16, edge.at(2));
+          const coupledWeightQ16 = Q16.mul(edge.at(2), dreadMultiplierQ16);
+          const propagatedQ16 = Q16.mul(signalQ16, coupledWeightQ16);
           const intDelta = Q16.toFloat(propagatedQ16) | 0;
           if (intDelta !== 0) {
             const target = this.stalks.get(v);
