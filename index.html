@@ -202,9 +202,9 @@
 
     const platforms = [
       { x: 0, y: 232, w: 480, h: 40 },
-      { x: 56, y: 190, w: 120, h: 10 },
-      { x: 195, y: 150, w: 125, h: 10 },
-      { x: 335, y: 112, w: 115, h: 10 },
+      { x: 52, y: 190, w: 125, h: 10 },
+      { x: 185, y: 154, w: 135, h: 10 },
+      { x: 310, y: 118, w: 140, h: 10 },
     ];
 
     let pxQ16 = Q16.fromFloat(48);
@@ -300,7 +300,7 @@ if (moveDir !== 0) {
 vxQ16 = (vxQ16 + moveDir * MOVE_ACCEL_Q16) | 0;
 walkPhase += 0.18;
 }
-vxQ16 = Q16.mul(vxQ16, FRICTION_Q16);
+vxQ16 = Q16.mul(vxQ16, grounded ? FRICTION_Q16 : 62914);
 if (grounded) coyoteTimer = 10;
 else if (coyoteTimer > 0) coyoteTimer--;
 if (jumpBufferTimer > 0) jumpBufferTimer--;
@@ -313,12 +313,12 @@ playTone(293.66, 0.18, 0.05, "sine");
 }
 const prevY = pyQ16 >> 16;
 vyQ16 = (vyQ16 + GRAVITY_Q16) | 0;
-pxQ16 = Q16.clamp((pxQ16 + vxQ16) | 0, Q16.fromFloat(12), Q16.fromFloat(VIEW_W - 12));
+const nextX = (pxQ16 + vxQ16) | 0; const minX = Q16.fromFloat(14), maxX = Q16.fromFloat(VIEW_W - 14); if (nextX <= minX || nextX >= maxX) { pxQ16 = nextX <= minX ? minX : maxX; vxQ16 = 0; } else { pxQ16 = nextX; }
 pyQ16 = (pyQ16 + vyQ16) | 0;
 const curX = pxQ16 >> 16;
 const curY = pyQ16 >> 16;
 grounded = false;
-if (vyQ16 >= 0) {
+if (pyQ16 >= Q16.fromFloat(232)) { pyQ16 = Q16.fromFloat(232); vyQ16 = 0; grounded = true; } if (vyQ16 >= 0 && !grounded) {
 for (const p of platforms) {
 if (curX >= p.x - 4 && curX <= p.x + p.w + 4 && prevY <= p.y + 2 && curY >= p.y) {
 pyQ16 = Q16.fromFloat(p.y);
@@ -330,7 +330,7 @@ break;
 }
 const ex = pxQ16 >> 16;
 const ey = pyQ16 >> 16;
-if (!deedCollected && Math.abs(ex - 395) < 16 && Math.abs(ey - 112) < 22) {
+if (!deedCollected && Math.abs(ex - 395) < 16 && Math.abs(ey - 118) < 24) {
 deedCollected = true;
 gate.unlock(Clues.MANOR_DEED);
 playTone(523.25, 0.65, 0.08, "sine");
@@ -398,8 +398,8 @@ fb.fillRect(p.x, p.y, p.w, p.h, 24);
 fb.drawLine(p.x, p.y, p.x + p.w - 1, p.y, 110);
 }
 if (!deedCollected) {
-fb.fillRect(390, 96, 10, 12, 245);
-fb.drawLine(390, 99, 399, 99, 160);
+fb.fillRect(390, 102, 10, 12, 245);
+fb.drawLine(390, 105, 399, 105, 160);
 }
 if (bolt.active) {
 fb.fillRect((bolt.x - 4) | 0, (bolt.y - 3) | 0, 8, 6, 185);
@@ -410,11 +410,17 @@ scarf.render(fb, 176);
 const stride = grounded ? Math.sin(walkPhase) * 0.42 : 0.48;
 const legA = solveTwoBoneLimbQ16(pxQ16, pyQ16, Q16.fromFloat(10), Q16.fromFloat(10), Math.PI * 0.5 + stride, 0.25);
 const legB = solveTwoBoneLimbQ16(pxQ16, pyQ16, Q16.fromFloat(10), Q16.fromFloat(10), Math.PI * 0.5 - stride, 0.25);
-fb.drawLine(ex, ey - 22, ex, ey - 2, 238);
-fb.drawLine(legA.hipX >> 16, legA.hipY >> 16, legA.kneeX >> 16, legA.kneeY >> 16, 222);
-fb.drawLine(legA.kneeX >> 16, legA.kneeY >> 16, legA.footX >> 16, legA.footY >> 16, 222);
-fb.drawLine(legB.hipX >> 16, legB.hipY >> 16, legB.kneeX >> 16, legB.kneeY >> 16, 210);
-fb.drawLine(legB.kneeX >> 16, legB.kneeY >> 16, legB.footX >> 16, legB.footY >> 16, 210);
+// 2.5D Gothic Diorama Silhouette (Cloak, Hood, Rim Light & Boots)
+      const stepOff = grounded ? ((Math.sin(walkPhase) * 3) | 0) : 2;
+      fb.fillRect(ex - 3 + stepOff, ey - 5, 3, 5, 3);
+      fb.fillRect(ex + 1 - stepOff, ey - 5, 3, 5, 4);
+      for (let row = 0; row < 14; row++) {
+        const halfW = 2 + ((row * 4) / 14 | 0);
+        fb.fillRect(ex - halfW, ey - 18 + row, halfW * 2 + 1, 1, 2);
+        fb.pset(ex + halfW, ey - 18 + row, 116); // Warm lantern rim highlight
+      }
+      fb.fillRect(ex - 4, ey - 25, 8, 7, 2); // Hood silhouette
+      fb.drawLine(ex + 4, ey - 24, ex + 4, ey - 19, 120); // Hood rim light
 if (parryActiveTimer > 0) {
 fb.drawLine(ex + 10, ey - 24, ex + 10, ey - 2, 252);
 fb.drawLine(ex + 11, ey - 24, ex + 11, ey - 2, 124);

@@ -11,21 +11,21 @@ export function createCoastalFog() {
 export function renderFogWithBeam(fb, fogCA, isInsideLightConeFn, camCellOffsetX = 0) {
   const px = fb.pixels, fbW = fb.width, fbH = fb.height;
   const viewCols = Math.min(fogCA.w, (fbW + 3) >> 2);
-  for (let cy = 26; cy < fogCA.h; cy++) {
+  for (let cy = 34; cy < fogCA.h; cy++) {
     const y0 = cy * 4;
     if (y0 >= fbH) break;
     const row = cy * fogCA.w;
     for (let vx = 0; vx < viewCols; vx++) {
       const cx = (vx + camCellOffsetX) & (fogCA.w - 1);
       const pop = POPCOUNT_8[fogCA.history[row + cx]];
-      if (pop < 4) continue;
+      if (pop < 5) continue;
       const x0 = vx * 4;
       const bankOffset = isInsideLightConeFn(x0 + 2, y0 + 2) ? 64 : 0;
       const baseShade = (pop << 3) - 8;
       for (let sy = 0; sy < 4 && y0 + sy < fbH; sy++) {
         const dstY = y0 + sy, dstRow = dstY * fbW;
         for (let sx = 0; sx < 4 && x0 + sx < fbW; sx++) {
-          const dstX = x0 + sx;
+          const dstX = x0 + sx; if (((dstX ^ dstY) & 1) !== 0) continue;
           const dither = BAYER_4X4[((dstY & 3) << 2) | (dstX & 3)] >> 1;
           px[dstRow + dstX] = bankOffset + Math.min(63, baseShade + dither);
         }
