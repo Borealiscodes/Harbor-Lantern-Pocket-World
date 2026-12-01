@@ -146,9 +146,6 @@
     sheaf.addEdge("HARBOR_GATE", "BLACK_MARKET_CELLAR", -0.5);
 
     const tape = new ReplayTape();
-let s = tape.seed >>> 0; const rng = () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return (t ^ (t >>> 14)) >>> 0; };
-const fogCA = createCoastalFog(); fogCA.seedDeterministic(rng, 29); for (let i = 0; i < 16; i++) fogCA.step();
-const emberPlume = new LanternEmberPlume(); let dreadQ16 = computeBucketDreadQ16(fogCA, 16);
     const rng = makeMulberry32(tape.seed);
 
     // Phase 1 CA Subsystems (Fog + Volumetric Beam, Rising Lantern Embers, Sheaf Dread)
@@ -381,11 +378,7 @@ emberPlume.stepPlume(rng, emberWindShift);
 // --- CLUT8 Render Pass ---
 fb.clear(4);
 // 1. Brick Relief Normal Lighting
-if ((clock.frame % (clock.getPhase() === "DUSK" ? 4 : 2)) === 0) fogCA.step();
-if ((clock.frame & 7) === 0) dreadQ16 = computeBucketDreadQ16(fogCA, 16);
-emberPlume.stepPlume(rng, (clock.frame & 1) === 0 ? -1 : 0);
 brickWall.renderLitFacade(fb, 20, 44, lanternX, lanternY, 165);
-renderFogWithBeam(fb, fogCA, (fx, fy) => (fx - lanternX) ** 2 + (fy - lanternY) ** 2 <= 12100, (clock.frame >> 5) & 127);
 // 2. Coastal Fog + Volumetric Lantern Cone Scattering (Bank 0 Teal -> Bank 1 Amber inside beam)
 const beamRadiusSq = 110 * 110;
 const camDriftCells = (clock.frame >> 5) & 127;
@@ -429,13 +422,12 @@ fb.drawLine(ex + 11, ey - 24, ex + 11, ey - 2, 124);
 // 5. Swinging Oil Lantern & Rising CA Ember Plume
 fb.drawLine(ex, ey - 16, lanternX, lanternY, 215);
 emberPlume.render(fb, lanternX, lanternY - 2);
-emberPlume.render(fb, lanternX, lanternY - 2);
 fb.fillRect(lanternX - 1, lanternY - 1, 3, 3, 127);
 fb.presentToRGBA32(rgba32);
 ctx2d.putImageData(imgData, 0, 0);
 if ((clock.frame & 7) === 0) {
 document.getElementById("status-line").textContent =
-Phase: ${phase} | Grounded: ${grounded ? "YES" : "AIR"} | Coyote: ${coyoteTimer}f | Climb to top right for Manor Deed!;
+`Phase: ${phase} | Grounded: ${grounded ? "YES" : "AIR"} | Coyote: ${coyoteTimer}f | Climb to top right for Manor Deed!`;
 updateHUD();
 }
 requestAnimationFrame(loop);
