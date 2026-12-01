@@ -8,7 +8,7 @@ export class LanternEmberPlume extends MicroCAField {
     this.field.copyWithin(0, this.w, this.cells);
     const bottomRow = (this.h - 1) * this.w;
     for (let x = 0; x < this.w; x++) {
-      this.field[bottomRow + x] = (x >= 8 && x < 24 && ((rngUint32() >>> 28) === 0)) ? 1 : 0;
+      this.field[bottomRow + x] = (x >= 8 && x < 24 && ((rngUint32() >>> 26) === 0)) ? 1 : 0;
     }
     if (windShiftX !== 0) {
       const dir = windShiftX > 0 ? 1 : -1;
@@ -35,7 +35,7 @@ export class LanternEmberPlume extends MicroCAField {
       const row = y * this.w;
       for (let x = 0; x < this.w; x++) {
         const pop = POPCOUNT_8[this.history[row + x]];
-        if (pop === 0) continue;
+        if (pop < 4) continue;
         const pxX = screenX - (this.w >> 1) + x;
         if (pxX < 0 || pxX >= fbW) continue;
         const heat = (pop << 3) - (32 - heightFade);

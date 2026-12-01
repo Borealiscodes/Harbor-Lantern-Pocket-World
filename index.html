@@ -150,7 +150,7 @@
 
     // Phase 1 CA Subsystems (Fog + Volumetric Beam, Rising Lantern Embers, Sheaf Dread)
     const fogCA = createCoastalFog();
-    fogCA.seedDeterministic(rng, 29);
+    fogCA.seedDeterministic(rng, 30);
     for (let i = 0; i < 16; i++) fogCA.step(); // Warm up initial fog tendrils
 
     const emberPlume = new LanternEmberPlume();
@@ -202,9 +202,9 @@
 
     const platforms = [
       { x: 0, y: 232, w: 480, h: 40 },
-      { x: 64, y: 184, w: 110, h: 10 },
-      { x: 210, y: 146, w: 115, h: 10 },
-      { x: 345, y: 108, w: 105, h: 10 },
+      { x: 56, y: 190, w: 120, h: 10 },
+      { x: 195, y: 150, w: 125, h: 10 },
+      { x: 335, y: 112, w: 115, h: 10 },
     ];
 
     let pxQ16 = Q16.fromFloat(48);
@@ -212,8 +212,8 @@
     let vxQ16 = 0;
     let vyQ16 = 0;
     const GRAVITY_Q16 = Q16.fromFloat(0.36);
-    const JUMP_VEL_Q16 = Q16.fromFloat(-6.8);
-    const MOVE_ACCEL_Q16 = Q16.fromFloat(0.65);
+    const JUMP_VEL_Q16 = Q16.fromFloat(-8.2);
+    const MOVE_ACCEL_Q16 = Q16.fromFloat(0.78);
     const FRICTION_Q16 = 52428;
 
     let grounded = false;
@@ -330,7 +330,7 @@ break;
 }
 const ex = pxQ16 >> 16;
 const ey = pyQ16 >> 16;
-if (!deedCollected && Math.abs(ex - 395) < 16 && Math.abs(ey - 108) < 20) {
+if (!deedCollected && Math.abs(ex - 395) < 16 && Math.abs(ey - 112) < 22) {
 deedCollected = true;
 gate.unlock(Clues.MANOR_DEED);
 playTone(523.25, 0.65, 0.08, "sine");
@@ -398,8 +398,8 @@ fb.fillRect(p.x, p.y, p.w, p.h, 24);
 fb.drawLine(p.x, p.y, p.x + p.w - 1, p.y, 110);
 }
 if (!deedCollected) {
-fb.fillRect(390, 92, 10, 12, 245);
-fb.drawLine(390, 95, 399, 95, 160);
+fb.fillRect(390, 96, 10, 12, 245);
+fb.drawLine(390, 99, 399, 99, 160);
 }
 if (bolt.active) {
 fb.fillRect((bolt.x - 4) | 0, (bolt.y - 3) | 0, 8, 6, 185);

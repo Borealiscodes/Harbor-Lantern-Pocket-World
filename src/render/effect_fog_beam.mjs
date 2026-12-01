@@ -5,20 +5,20 @@ const BAYER_4X4 = Uint8Array.from([
 ]);
 
 export function createCoastalFog() {
-  return new MicroCAField(128, 68, 0x01a48, 0x02d10, { toroidal: true });
+  return new MicroCAField(128, 68, 0x036c0, 0x05a30, { toroidal: true });
 }
 
 export function renderFogWithBeam(fb, fogCA, isInsideLightConeFn, camCellOffsetX = 0) {
   const px = fb.pixels, fbW = fb.width, fbH = fb.height;
   const viewCols = Math.min(fogCA.w, (fbW + 3) >> 2);
-  for (let cy = 0; cy < fogCA.h; cy++) {
+  for (let cy = 26; cy < fogCA.h; cy++) {
     const y0 = cy * 4;
     if (y0 >= fbH) break;
     const row = cy * fogCA.w;
     for (let vx = 0; vx < viewCols; vx++) {
       const cx = (vx + camCellOffsetX) & (fogCA.w - 1);
       const pop = POPCOUNT_8[fogCA.history[row + cx]];
-      if (pop < 2) continue;
+      if (pop < 4) continue;
       const x0 = vx * 4;
       const bankOffset = isInsideLightConeFn(x0 + 2, y0 + 2) ? 64 : 0;
       const baseShade = (pop << 3) - 8;
