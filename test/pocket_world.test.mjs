@@ -39,7 +39,7 @@ test("TownshipSpatialSheaf propagates Warden hostility to Old Mill and discounts
   assert.ok(Q16.toFloat(sheaf.getPriceMultiplierQ16("MARKET")) < 1.0);
 });
 
-// --- Phase 1 CA & Spatial-Sheaf Dread Tests ---
+// --- Phase 1 CA & Spatial-Sheaf Dread Tests (4-Bank CLUT8) ---
 
 test("Coastal Fog CA produces bit-identical replay over 256 steps", () => {
   const ca1 = createCoastalFog();
@@ -56,7 +56,7 @@ test("Coastal Fog CA produces bit-identical replay over 256 steps", () => {
   assert.equal(ca1.bg, ca2.bg);
 });
 
-test("renderFogWithBeam stays strictly within CLUT8 Bank 1 (32..63) and Bank 5 (160..191)", () => {
+test("renderFogWithBeam stays strictly within 4-bank CLUT8 Teal (0..63) and Amber (64..127)", () => {
   const fog = createCoastalFog();
   fog.seedDeterministic(makeMulberry32(42));
   for (let t = 0; t < 32; t++) fog.step();
@@ -69,14 +69,14 @@ test("renderFogWithBeam stays strictly within CLUT8 Bank 1 (32..63) and Bank 5 (
     if (c === 0) continue;
     const x = i % 480;
     if (x < 240) {
-      assert.ok(c >= 32 && c <= 63, `Expected Bank 1 (32..63), got ${c}`);
+      assert.ok(c >= 0 && c <= 63, `Expected Bank 0 Atlantic Teal (0..63), got ${c}`);
     } else {
-      assert.ok(c >= 160 && c <= 191, `Expected Bank 5 (160..191), got ${c}`);
+      assert.ok(c >= 64 && c <= 127, `Expected Bank 1 Lantern Amber (64..127), got ${c}`);
     }
   }
 });
 
-test("LanternEmberPlume stays within CLUT8 Bank 5/6 (160..223) without vertical wrap", () => {
+test("LanternEmberPlume stays within 4-bank CLUT8 Amber/Crimson (64..191) without vertical wrap", () => {
   const plume = new LanternEmberPlume();
   const rng = makeMulberry32(99);
   for (let t = 0; t < 80; t++) plume.stepPlume(rng, 1);
@@ -87,11 +87,11 @@ test("LanternEmberPlume stays within CLUT8 Bank 5/6 (160..223) without vertical 
   for (let i = 0; i < fb.pixels.length; i++) {
     const c = fb.pixels[i];
     if (c === 0) continue;
-    assert.ok(c >= 160 && c <= 223, `Expected Bank 5 or 6 (160..223), got ${c}`);
+    assert.ok(c >= 64 && c <= 191, `Expected Bank 1/2 Amber or Crimson (64..191), got ${c}`);
   }
 });
 
-test("computeBucketDreadQ16 bounds multipliers in [1.0, 1.5] Q16.16 and scales sheaf action delta", () => {
+test("computeBucketDreadQ16 bounds multipliers in [1.0, 1.5] Q16.16 and amplifies sheaf propagation", () => {
   const fog = createCoastalFog();
   fog.seedDeterministic(makeMulberry32(777));
   for (let t = 0; t < 64; t++) fog.step();
@@ -102,19 +102,16 @@ test("computeBucketDreadQ16 bounds multipliers in [1.0, 1.5] Q16.16 and scales s
     assert.ok(dread[b] >= 65536 && dread[b] <= 98304, `Out-of-bounds dreadQ16[${b}]: ${dread[b]}`);
   }
 
-  // Verify dread-scaled action amplifies sheaf price reaction deterministically
   const calmSheaf = new TownshipSpatialSheaf();
   const dreadSheaf = new TownshipSpatialSheaf();
   for (const s of [calmSheaf, dreadSheaf]) {
-    s.addNode("GATE", "WARDENS", 0);
-    s.addNode("MILL", "WARDENS", 10);
+    s.addNode("GATE", "WARDENS", 0, 0);
+    s.addNode("MILL", "WARDENS", 10, 1);
     s.addEdge("GATE", "MILL", 0.6);
   }
 
-  const baseDelta = -40;
-  const scaledDelta = (baseDelta * dread[0]) >> 16; // Q16.16 integer scaling
-  calmSheaf.applyAction("GATE", baseDelta, 2);
-  dreadSheaf.applyAction("GATE", scaledDelta, 2);
+  calmSheaf.applyAction("GATE", -40, 2, Q16.ONE);
+  dreadSheaf.applyAction("GATE", -40, 2, dread[0]);
 
   assert.ok(
     dreadSheaf.getPriceMultiplierQ16("MILL") >= calmSheaf.getPriceMultiplierQ16("MILL"),
