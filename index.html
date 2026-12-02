@@ -90,7 +90,8 @@
     <button id="btn-left" type="button">◀ Left</button>
     <button id="btn-right" type="button">Right ▶</button>
     <button id="btn-jump" type="button">⬆ Coyote Jump</button>
-    <button id="btn-parry" type="button">⚔ Parry Bolt (-40 Rep)</button>
+    <button id="btn-parry" type="button">⚔ Flare Parry (-Oil)</button>
+    <button id="btn-wick" type="button">🔦 Wick: HIGH</button>
     <button id="btn-audio" type="button" aria-pressed="false">🔊 Audio: Tap to Start</button>
   </div>
 
@@ -223,9 +224,9 @@
     let parryCount = 0;
     let moveDir = 0;
     let walkPhase = 0;
-    let deedCollected = false;
+    let deedCollected = false, oilFlaskCollected = false, oilQ16 = Q16.ONE, sanityQ16 = Q16.ONE, wickHigh = true;
     const bolt = { x: 440, y: 214, vx: -1.65, active: true };
-    const scarf = new VerletScarf(pxQ16, Q16.sub(pyQ16, Q16.fromFloat(18)), 7);
+    const scarf = new VerletScarf(pxQ16, Q16.sub(pyQ16, Q16.fromFloat(15)), 12, Q16.fromFloat(2.5));
 
     function getLocalBucketIndex() {
       const ex = pxQ16 >> 16;
@@ -237,18 +238,20 @@
       jumpBufferTimer = 8;
     }
 
-    function triggerParry() {
+    function toggleWick() { unlockAudio(); wickHigh = !wickHigh; document.getElementById("btn-wick").textContent = wickHigh ? "🔦 Wick: HIGH" : "🔦 Wick: LOW"; playTone(wickHigh ? 330 : 220, 0.15, 0.05, "sine"); }
+    function triggerParry() { if (oilQ16 < 2048) return; oilQ16 = Math.max(0, oilQ16 - 2048);
       unlockAudio();
       parryActiveTimer = 14;
       playTone(392.0, 0.25, 0.06, "triangle");
     }
 
     function updateHUD() {
+      const oilPct = ((oilQ16 * 100) >> 16), sanPct = ((sanityQ16 * 100) >> 16);
       const millPrice = Q16.toFloat(sheaf.getPriceMultiplierQ16("OLD_MILL_STALL")).toFixed(2);
       const marketPrice = Q16.toFloat(sheaf.getPriceMultiplierQ16("BLACK_MARKET_CELLAR")).toFixed(2);
       const localDread = Q16.toFloat(bucketDreadQ16[getLocalBucketIndex()]).toFixed(2);
       document.getElementById("sheaf-line").textContent =
-        `Sheaf Prices — Old Mill: ${millPrice}x | Black Market: ${marketPrice}x | Dread Ω: ${localDread}x | Parries: ${parryCount}`;
+        `Oil: ${oilPct}% (${wickHigh ? "HIGH" : "LOW"}) | Sanity: ${sanPct}% | Dread Ω: ${localDread}x | Flares: ${parryCount}`;
       const l2 = gate.filterLoreContext(LORE_DB).at(1);
       document.getElementById("lore-line").textContent = `Lore Gate (${l2.id}): ${l2.fact}`;
     }
@@ -258,6 +261,7 @@
     document.getElementById("btn-audio").addEventListener("click", unlockAudio);
     document.getElementById("btn-jump").addEventListener("pointerdown", triggerJump);
     document.getElementById("btn-parry").addEventListener("pointerdown", triggerParry);
+    document.getElementById("btn-wick").addEventListener("pointerdown", toggleWick);
 
     const btnLeft = document.getElementById("btn-left");
     const btnRight = document.getElementById("btn-right");
@@ -330,7 +334,8 @@ break;
 }
 const ex = pxQ16 >> 16;
 const ey = pyQ16 >> 16;
-if (!deedCollected && Math.abs(ex - 395) < 16 && Math.abs(ey - 118) < 24) {
+if (!oilFlaskCollected && Math.abs(ex - 250) < 16 && Math.abs(ey - 154) < 22) { oilFlaskCollected = true; oilQ16 = Q16.ONE; sanityQ16 = Math.min(Q16.ONE, sanityQ16 + 16384); playTone(440, 0.35, 0.07, "sine"); updateHUD(); }
+      if (!deedCollected && Math.abs(ex - 395) < 16 && Math.abs(ey - 118) < 24) {
 deedCollected = true;
 gate.unlock(Clues.MANOR_DEED);
 playTone(523.25, 0.65, 0.08, "sine");
@@ -338,7 +343,11 @@ updateHUD();
 }
 if (parryActiveTimer > 0) parryActiveTimer--;
 if (bolt.active) {
-bolt.x += bolt.vx;
+oilQ16 = Math.max(0, oilQ16 - (wickHigh ? 22 : 6));
+      const lanternRadius = oilQ16 > 0 ? ((wickHigh ? 38 : 26) + (((oilQ16 >> 8) * (wickHigh ? 127 : 44)) >> 8)) : 14;
+      if (lanternRadius < 52) sanityQ16 = Math.max(0, sanityQ16 - 18);
+      bolt.vx = -1.35 - (1.0 - Q16.toFloat(oilQ16)) * 1.1;
+      bolt.x += bolt.vx;
 if (bolt.x < 10) bolt.x = 465;
 if (Math.abs(bolt.x - ex) < 18 && Math.abs(bolt.y - (ey - 12)) < 16) {
 if (parryActiveTimer > 0) {
@@ -378,9 +387,10 @@ emberPlume.stepPlume(rng, emberWindShift);
 // --- CLUT8 Render Pass ---
 fb.clear(4);
 // 1. Brick Relief Normal Lighting
-brickWall.renderLitFacade(fb, 20, 44, lanternX, lanternY, 165);
+const effectiveR = parryActiveTimer > 0 ? 205 : lanternRadius;
+      brickWall.renderLitFacade(fb, 20, 44, lanternX, lanternY, effectiveR);
 // 2. Coastal Fog + Volumetric Lantern Cone Scattering (Bank 0 Teal -> Bank 1 Amber inside beam)
-const beamRadiusSq = 110 * 110;
+const beamRadiusSq = effectiveR * effectiveR;
 const camDriftCells = (clock.frame >> 5) & 127;
 renderFogWithBeam(
 fb,
@@ -410,17 +420,15 @@ scarf.render(fb, 176);
 const stride = grounded ? Math.sin(walkPhase) * 0.42 : 0.48;
 const legA = solveTwoBoneLimbQ16(pxQ16, pyQ16, Q16.fromFloat(10), Q16.fromFloat(10), Math.PI * 0.5 + stride, 0.25);
 const legB = solveTwoBoneLimbQ16(pxQ16, pyQ16, Q16.fromFloat(10), Q16.fromFloat(10), Math.PI * 0.5 - stride, 0.25);
-// 2.5D Gothic Diorama Silhouette (Cloak, Hood, Rim Light & Boots)
-      const stepOff = grounded ? ((Math.sin(walkPhase) * 3) | 0) : 2;
-      fb.fillRect(ex - 3 + stepOff, ey - 5, 3, 5, 3);
-      fb.fillRect(ex + 1 - stepOff, ey - 5, 3, 5, 4);
-      for (let row = 0; row < 14; row++) {
-        const halfW = 2 + ((row * 4) / 14 | 0);
-        fb.fillRect(ex - halfW, ey - 18 + row, halfW * 2 + 1, 1, 2);
-        fb.pset(ex + halfW, ey - 18 + row, 116); // Warm lantern rim highlight
-      }
-      fb.fillRect(ex - 4, ey - 25, 8, 7, 2); // Hood silhouette
-      fb.drawLine(ex + 4, ey - 24, ex + 4, ey - 19, 120); // Hood rim light
+// Restored v1.7 Slender Gothic Evelyn Silhouette (20px tall)
+      const stepOff = grounded ? ((Math.sin(walkPhase) * 2.5) | 0) : 1;
+      fb.drawLine(ex - 1, ey - 6, ex - 1 + stepOff, ey - 1, 3);
+      fb.drawLine(ex + 1, ey - 6, ex + 1 - stepOff, ey - 1, 4);
+      fb.fillRect(ex - 2, ey - 15, 5, 9, 2);
+      fb.fillRect(ex - 3, ey - 11, 7, 5, 2);
+      fb.drawLine(ex + 3, ey - 14, ex + 3, ey - 7, 114);
+      fb.fillRect(ex - 2, ey - 20, 5, 5, 2);
+      fb.pset(ex + 2, ey - 18, 120);
 if (parryActiveTimer > 0) {
 fb.drawLine(ex + 10, ey - 24, ex + 10, ey - 2, 252);
 fb.drawLine(ex + 11, ey - 24, ex + 11, ey - 2, 124);
@@ -429,7 +437,8 @@ fb.drawLine(ex + 11, ey - 24, ex + 11, ey - 2, 124);
 fb.drawLine(ex, ey - 16, lanternX, lanternY, 215);
 emberPlume.render(fb, lanternX, lanternY - 2);
 fb.fillRect(lanternX - 1, lanternY - 1, 3, 3, 127);
-fb.presentToRGBA32(rgba32);
+if (sanityQ16 < 32768) { for (let d = 0; d < 18; d++) { const dx = (d * 29 + (clock.frame >> 2)) % VIEW_W; const dy = 44 + ((clock.frame + d * 17) % 140); fb.pset(dx, dy, 168); } }
+      fb.presentToRGBA32(rgba32);
 ctx2d.putImageData(imgData, 0, 0);
 if ((clock.frame & 7) === 0) {
 document.getElementById("status-line").textContent =

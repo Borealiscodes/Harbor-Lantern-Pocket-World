@@ -1,47 +1,34 @@
 import { MicroCAField, POPCOUNT_8 } from "./ca_core_engine.mjs";
 
+// Crisp 3-px flickering lantern flame + 6 delicate 1x1 drifting sparks (no square CA box)
 export class LanternEmberPlume extends MicroCAField {
   constructor() {
-    super(32, 48, 0x008c4, 0x01492, { toroidal: false });
+    super(16, 24, 0x008c4, 0x01492, { toroidal: false });
+    this.sparks = Array.from({ length: 6 }, (_, i) => ({ dx: 0, dy: -i * 3, life: i * 5 }));
   }
   stepPlume(rngUint32, windShiftX = 0) {
-    this.field.copyWithin(0, this.w, this.cells);
-    const bottomRow = (this.h - 1) * this.w;
-    for (let x = 0; x < this.w; x++) {
-      this.field[bottomRow + x] = (x >= 8 && x < 24 && ((rngUint32() >>> 26) === 0)) ? 1 : 0;
-    }
-    if (windShiftX !== 0) {
-      const dir = windShiftX > 0 ? 1 : -1;
-      for (let y = 0; y < this.h - 1; y++) {
-        const row = y * this.w;
-        if (dir > 0) {
-          this.field.copyWithin(row + 1, row, row + this.w - 1);
-          this.field[row] = 0;
-        } else {
-          this.field.copyWithin(row, row + 1, row + this.w);
-          this.field[row + this.w - 1] = 0;
-        }
+    this.field[(this.h - 1) * this.w + 8] = 1;
+    this.step();
+    for (const sp of this.sparks) {
+      sp.life++;
+      sp.dy -= 1;
+      sp.dx += windShiftX + (((rngUint32() >>> 30) - 1));
+      if (sp.life > 18 || sp.dy < -20) {
+        sp.dx = ((rngUint32() >>> 30) - 1);
+        sp.dy = -2;
+        sp.life = 0;
       }
     }
-    this.field[this.cells] = 0;
-    this.step();
   }
   render(fb, screenX, screenY) {
-    const px = fb.pixels, fbW = fb.width, fbH = fb.height;
-    for (let y = 0; y < this.h; y++) {
-      const py = screenY - this.h + y;
-      if (py < 0 || py >= fbH) continue;
-      const heightFade = ((y * 32) / this.h) | 0;
-      const row = y * this.w;
-      for (let x = 0; x < this.w; x++) {
-        const pop = POPCOUNT_8[this.history[row + x]];
-        if (pop < 4) continue;
-        const pxX = screenX - (this.w >> 1) + x;
-        if (pxX < 0 || pxX >= fbW) continue;
-        const heat = (pop << 3) - (32 - heightFade);
-        if (heat <= 0) continue;
-        px[py * fbW + pxX] = (heat > 28 ? 64 : 128) + Math.min(63, heat);
-      }
+    const px = fb.pixels, w = fb.width, h = fb.height;
+    const set = (x, y, c) => { if (x >= 0 && x < w && y >= 0 && y < h) px[y * w + x] = c & 0xff; };
+    set(screenX, screenY, 127);
+    set(screenX, screenY - 1, 118);
+    set(screenX + ((this.tick & 2) ? 1 : -1), screenY, 108);
+    for (const sp of this.sparks) {
+      const col = sp.life < 10 ? (122 - sp.life * 2) : (184 - (sp.life - 10) * 4);
+      set(screenX + sp.dx, screenY + sp.dy, col);
     }
   }
 }

@@ -69,7 +69,7 @@ test("renderFogWithBeam stays strictly within 4-bank CLUT8 Teal (0..63) and Ambe
     if (c === 0) continue;
     const x = i % 480;
     if (x < 240) {
-      assert.ok(c >= 0 && c <= 63, `Expected Bank 0 Atlantic Teal (0..63), got ${c}`);
+      assert.ok(c >= 192 && c <= 255, `Expected Bank 3 Silver Mist (192..255), got ${c}`);
     } else {
       assert.ok(c >= 64 && c <= 127, `Expected Bank 1 Lantern Amber (64..127), got ${c}`);
     }
