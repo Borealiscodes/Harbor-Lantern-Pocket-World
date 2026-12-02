@@ -94,6 +94,11 @@
     <button id="btn-wick" type="button">🔦 Wick: HIGH</button>
     <button id="btn-audio" type="button" aria-pressed="false">🔊 Audio: Tap to Start</button>
   </div>
+  <div class="controls" aria-label="Whalebone Runes">
+    <button id="btn-rune-blink" type="button">🐋 Ulyaoth: Shadow-Blink</button>
+    <button id="btn-rune-ward" type="button">🔥 Chattur'gha: Flame Ward</button>
+    <button id="btn-rune-sight" type="button">👁 Xel'lotath: Whisper-Sight</button>
+  </div>
 
   <script type="module">
     import {
@@ -262,6 +267,30 @@
     document.getElementById("btn-jump").addEventListener("pointerdown", triggerJump);
     document.getElementById("btn-parry").addEventListener("pointerdown", triggerParry);
     document.getElementById("btn-wick").addEventListener("pointerdown", toggleWick);
+    document.getElementById("btn-rune-blink").addEventListener("pointerdown", () => {
+      unlockAudio();
+      if (sanityQ16 < 4096) return;
+      sanityQ16 = Math.max(0, sanityQ16 - 4096);
+      pxQ16 = Q16.clamp((pxQ16 + Q16.fromFloat(moveDir < 0 ? -48 : 48)) | 0, Q16.fromFloat(14), Q16.fromFloat(VIEW_W - 14));
+      playTone(493.88, 0.22, 0.06, "sine");
+      updateHUD();
+    });
+    document.getElementById("btn-rune-ward").addEventListener("pointerdown", () => {
+      unlockAudio();
+      if (oilQ16 < 4096) return;
+      oilQ16 = Math.max(0, oilQ16 - 4096);
+      parryActiveTimer = 90;
+      playTone(146.83, 0.45, 0.08, "triangle");
+      updateHUD();
+    });
+    document.getElementById("btn-rune-sight").addEventListener("pointerdown", () => {
+      unlockAudio();
+      if (sanityQ16 < 3072) return;
+      sanityQ16 = Math.max(0, sanityQ16 - 3072);
+      gate.unlock(Clues.MANOR_DEED);
+      playTone(329.63, 0.4, 0.06, "sine");
+      updateHUD();
+    });
 
     const btnLeft = document.getElementById("btn-left");
     const btnRight = document.getElementById("btn-right");
@@ -387,7 +416,10 @@ emberPlume.stepPlume(rng, emberWindShift);
 // --- CLUT8 Render Pass ---
 fb.clear(4);
 // 1. Brick Relief Normal Lighting
-const effectiveR = parryActiveTimer > 0 ? 205 : lanternRadius;
+oilQ16 = Math.max(0, oilQ16 - (wickHigh ? 18 : 5));
+      const lanternRadius = oilQ16 > 0 ? ((wickHigh ? 38 : 26) + (((oilQ16 >> 8) * (wickHigh ? 127 : 44)) >> 8)) : 14;
+      if (lanternRadius < 52) sanityQ16 = Math.max(0, sanityQ16 - 16);
+      const effectiveR = parryActiveTimer > 0 ? 205 : lanternRadius;
       brickWall.renderLitFacade(fb, 20, 44, lanternX, lanternY, effectiveR);
 // 2. Coastal Fog + Volumetric Lantern Cone Scattering (Bank 0 Teal -> Bank 1 Amber inside beam)
 const beamRadiusSq = effectiveR * effectiveR;
@@ -411,9 +443,15 @@ if (!deedCollected) {
 fb.fillRect(390, 102, 10, 12, 245);
 fb.drawLine(390, 105, 399, 105, 160);
 }
-if (bolt.active) {
-fb.fillRect((bolt.x - 4) | 0, (bolt.y - 3) | 0, 8, 6, 185);
-}
+if (!oilFlaskCollected) { fb.fillRect(247, 142, 6, 9, 118); fb.fillRect(248, 140, 4, 2, 240); }
+      if (bolt.active) {
+        const bx = bolt.x | 0, by = bolt.y | 0;
+        for (let k = 0; k < 10; k++) {
+          const kx = bx + ((k * 5) % 14) - 7 + (((clock.frame + k) & 3) - 1);
+          const ky = by + (((k * 7) % 10) - 5) + (((clock.frame >> 1) + k) & 2) - 1;
+          if ((kx - lanternX) ** 2 + (ky - lanternY) ** 2 > beamRadiusSq) fb.fillRect(kx, ky, 2, 2, k & 1 ? 156 : 3);
+        }
+      }
 // 4. Verlet Scarf & Two-Bone Articulated Evelyn
 scarf.step(pxQ16, Q16.sub(pyQ16, Q16.fromFloat(18)), windQ16);
 scarf.render(fb, 176);
